@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "finance": {
+      "command": "finance-mcp"
+    }
+  }
+}

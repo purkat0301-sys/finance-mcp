@@ -1,0 +1,6 @@
+{
+  "shots": [
+    {"output": "docs/loan.svg", "command": ["finance-mcp", "call", "loan_schedule", "{\"principal\":\"10000\",\"annual_rate_pct\":\"6\",\"periods\":12,\"max_rows\":3}"], "expect_exit": 0, "cols": 90},
+    {"output": "docs/allocate.svg", "command": ["finance-mcp", "call", "allocate", "{\"amount\":\"100.00\",\"weights\":[1,1,1]}"], "expect_exit": 0, "cols": 80}
+  ]
+}
