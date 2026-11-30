@@ -36,12 +36,12 @@ def test_ping_and_unknown_method():
 
 def test_tools_list_shape():
     tools = rpc("tools/list")["result"]["tools"]
-    assert [t["name"] for t in tools] == ["pmt", "loan_schedule", "fv", "npv", "irr", "allocate", "vat"]
+    assert [t["name"] for t in tools] == ["pmt", "loan_schedule", "fv", "npv", "irr", "allocate", "vat", "day_count", "accrued_interest"]
     for t in tools:
         assert t["inputSchema"]["type"] == "object" and t["inputSchema"]["additionalProperties"] is False
         assert t["annotations"]["readOnlyHint"] is True and t["description"]
         assert set(t["inputSchema"]["required"]) <= set(t["inputSchema"]["properties"])
-    assert len(tool_list()) == 7
+    assert len(tool_list()) == 9
 
 
 def test_call_returns_text_and_structured_content():

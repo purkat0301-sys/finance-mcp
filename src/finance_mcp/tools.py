@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+import re
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Callable
 
-from . import money
+import datetime as dt
+
+from . import daycount, money
 
 MAX_ABS = Decimal("1e15")
 MAX_TEXT = 40
@@ -135,12 +138,71 @@ def t_loan(a: dict) -> dict:
             "total_interest": s(r["total_interest"]), "schedule": rows, "schedule_truncated": len(r["rows"]) > max_rows}
 
 
+def date_arg(args: dict, key: str) -> dt.date:
+    v = args.get(key)
+    if not isinstance(v, str):
+        raise ToolError(f"missing argument: {key} (YYYY-MM-DD)")
+    d = None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v.strip()):
+        try:
+            d = dt.date.fromisoformat(v.strip())
+        except ValueError:
+            d = None
+    if d is None:
+        raise ToolError(f"{key} must be a date written YYYY-MM-DD, got {v[:20]!r}")
+    if not 1900 <= d.year <= 9999:
+        raise ToolError(f"{key} must be in the years 1900 to 9999")
+    return d
+
+
+def _convention(a: dict) -> str:
+    c = a.get("convention", "actual/365")
+    if c not in daycount.CONVENTIONS:
+        raise ToolError(f"convention must be one of {', '.join(daycount.CONVENTIONS)}")
+    return c
+
+
+def _frac(f) -> str:
+    """Exact Fraction as a 15-decimal string."""
+    with localcontext() as c:
+        c.prec = money.PREC
+        return s(Decimal(f.numerator) / Decimal(f.denominator), 15)
+
+
+def t_day_count(a: dict) -> dict:
+    conv = _convention(a)
+    start, end = date_arg(a, "start_date"), date_arg(a, "end_date")
+    days, frac = daycount.day_count(start, end, conv)
+    return {"days": days, "actual_days": abs((end - start).days), "year_fraction": _frac(frac), "convention": conv,
+            "yearfrac_basis": daycount.CONVENTIONS[conv], "note": "same as spreadsheet YEARFRAC(start, end, basis); dates in either order"}
+
+
+def t_accrued(a: dict) -> dict:
+    conv = _convention(a)
+    start, end = date_arg(a, "start_date"), date_arg(a, "end_date")
+    if end < start:
+        raise ToolError("end_date must not be before start_date")
+    principal = num(a, "principal")
+    rate = num(a, "annual_rate_pct", minimum=Decimal(-99))
+    dec = integer(a, "decimals", 2, 0, 8)
+    days, frac = daycount.day_count(start, end, conv)
+    with localcontext() as c:
+        c.prec = money.PREC
+        interest = principal * rate / 100 * Decimal(frac.numerator) / Decimal(frac.denominator)
+    return {"interest": s(interest, dec), "unrounded_interest": s(interest, 10), "days": days, "year_fraction": _frac(frac),
+            "convention": conv, "note": "simple interest = principal x rate x year fraction; rounded half away from zero once, at the end"}
+
+
 def _schema(props: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
 
 NUM = {"type": ["number", "string"]}
 NUMS = {"type": "array", "items": NUM}
+DATE = {"type": "string", "description": "YYYY-MM-DD"}
+CONV = {"type": "string", "enum": list(daycount.CONVENTIONS),
+        "description": "Day-count convention (default actual/365). 30/360 = US (YEARFRAC basis 0), actual/actual = basis 1, "
+                       "actual/360 = basis 2, actual/365 = basis 3, 30E/360 = European (basis 4)."}
 PER_YEAR = {"type": "integer", "minimum": 1, "maximum": 366, "description": "Payments per year (12 = monthly)."}
 
 TOOLS: dict[str, tuple[str, dict, Callable[[dict], dict]]] = {
@@ -163,4 +225,9 @@ TOOLS: dict[str, tuple[str, dict, Callable[[dict], dict]]] = {
                  _schema({"amount": NUM, "weights": NUMS, "decimals": {"type": "integer", "minimum": 0, "maximum": 8}}, ["amount", "weights"]), t_allocate),
     "vat": ("Split an amount into net, VAT and gross at a rate, rounding VAT half away from zero. mode 'net': the amount excludes VAT; 'gross': it includes VAT.",
             _schema({"amount": NUM, "rate_pct": NUM, "mode": {"type": "string", "enum": ["net", "gross"]}, "decimals": {"type": "integer", "minimum": 0, "maximum": 8}}, ["amount", "rate_pct"]), t_vat),
+    "day_count": ("Days and year fraction between two dates under a day-count convention (30/360, actual/actual, actual/360, actual/365, 30E/360), matching spreadsheet YEARFRAC.",
+                  _schema({"start_date": DATE, "end_date": DATE, "convention": CONV}, ["start_date", "end_date"]), t_day_count),
+    "accrued_interest": ("Simple interest on a principal between two dates under a day-count convention: principal x annual rate x year fraction, exact decimals, rounded once at the end. Use it for interest on a deposit, a late invoice or a loan for part of a period.",
+                         _schema({"principal": NUM, "annual_rate_pct": {**NUM, "description": "Annual rate in percent, e.g. 6 for 6%."}, "start_date": DATE, "end_date": DATE,
+                                  "convention": CONV, "decimals": {"type": "integer", "minimum": 0, "maximum": 8}}, ["principal", "annual_rate_pct", "start_date", "end_date"]), t_accrued),
 }

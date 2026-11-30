@@ -1,5 +1,5 @@
 > **Does your AI agent still do loan, VAT and cost-split arithmetic in its head?**
-> finance-mcp is a small MCP server that gives it exact decimal tools instead: loan payments and schedules, NPV, IRR, future value, VAT, and splitting a sum to the cent. No network, no files, zero dependencies.
+> finance-mcp is a small MCP server that gives it exact decimal tools instead: loan payments and schedules, NPV, IRR, future value, VAT, interest between two dates under a day-count convention, and splitting a sum to the cent. No network, no files, zero dependencies.
 
 <div align="center">
 
@@ -55,6 +55,8 @@ finance-mcp call allocate '{"amount":"100.00","weights":[1,1,1]}'
 | `irr` | Internal rate of return, searched from -99.99% to 1,000,000%; with several roots, the one nearest the guess. |
 | `allocate` | Split an amount by weights so the parts add up exactly (largest remainder, ties to the earlier weight). |
 | `vat` | Net, VAT and gross from a net or a gross amount, VAT rounded half away from zero. |
+| `day_count` | Days and year fraction between two dates: `30/360` (US), `actual/actual`, `actual/360`, `actual/365`, `30E/360`, the same as spreadsheet `YEARFRAC` bases 0 to 4. |
+| `accrued_interest` | Simple interest between two dates under one of those conventions, exact decimals, rounded once at the end. Ask: *"Interest on 250,000 at 4.2% from 3 March to 17 August, actual/360?"* |
 
 Every tool is read-only and offline. Bad arguments come back as a tool error with a message (for example "periods must be between 1 and 1200"), not a protocol error. Numbers can be JSON numbers or strings; use strings for exact digits. Limits: 1,200 periods, 1,000 cash flows, magnitudes up to 1e15.
 
@@ -67,12 +69,13 @@ Every tool is read-only and offline. Bad arguments come back as a tool error wit
 - **6,000 calls** to `pmt`, `fv`, `npv`, `irr` and `vat` compared with LibreOffice Calc formulas: **0 differences**, after two bugs the first run found (a balloon with the wrong sign, and an IRR search range that stopped at 1,000%).
 - **1,000 loan schedules** (233,544 cells) compared with a LibreOffice sheet using the same rounding recurrence: **0 cells differ**. The recurrence is my design choice, so this checks the arithmetic, not that your lender rounds the same way.
 - **20,000 allocations** checked with exact fractions: the parts always add up to the amount and stay within a cent of their exact share.
-- The SDK client validates all 7 input schemas and gets tool errors for 7 of 7 bad calls.
-- The harness is not blind: a flipped balloon sign, half-even VAT rounding and an allocation without its remainder step were each caught. 55 unit tests, on Python 3.10 to 3.13.
+- **10,000 calls** to `day_count` and `accrued_interest` (dates biased to month ends and 28/29 February) compared with LibreOffice `YEARFRAC` in all five bases: **0 differences**.
+- The SDK client validates all 9 input schemas and gets tool errors for 9 of 9 bad calls.
+- The harness is not blind: a flipped balloon sign, half-even VAT rounding and an allocation without its remainder step were each caught. 73 unit tests, on Python 3.10 to 3.13.
 
 ## Limits
 
-- Arithmetic only: no day counts (actual/365, 30/360), fees, variable rates, tax rules or currencies. Check a lender's conventions before relying on a schedule.
+- Arithmetic only: no fees, variable rates, tax rules or currencies. Day counts apply to `day_count` and `accrued_interest` (simple interest); `loan_schedule` still uses equal periods. Check a lender's conventions before relying on a schedule.
 - The server speaks the handshake-era MCP versions (2024-11-05 to 2025-11-25) over stdio. The newer discover-based era is not implemented; the official SDK falls back correctly, other clients are untested.
 - It does not verify that a model passes the right numbers.
 

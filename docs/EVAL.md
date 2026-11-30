@@ -65,3 +65,20 @@ allocate without the remainder step:    2698 of 3000 allocations do not add up
 - It does not show that any of these formulas suit your contract: day-count conventions (actual/365, 30/360), fees, compounding other than per payment period, and tax rules are not modelled.
 - `irr` with several roots returns the one nearest the guess; LibreOffice's choice could differ, and the generator mostly makes flows with one sign change.
 - Nothing here measures whether a model uses the tools correctly.
+
+## Day counts (0.2.0)
+
+Run on 2026-11-30 (北京时间 13:25), once, on a fresh seed after the code was final, through the server over stdio with the official MCP Python SDK client (mcp 2.3.0). The expected values are LibreOffice Calc 25.2.3 `YEARFRAC(start, end, basis)` formulas, and `principal*rate/100*YEARFRAC(...)` for `accrued_interest`. Dates are biased to the 1st, 15th, 28th to 31st and end of February, where the conventions differ.
+
+```
+python eval/run_eval.py daycount --seed 31 --n 10000
+calls through the server: 10000 (seed 31)
+per tool:convention (calls / differences): accrued_interest:30/360 987/0, accrued_interest:30E/360 1023/0, accrued_interest:actual/360 1034/0, accrued_interest:actual/365 1002/0, accrued_interest:actual/actual 1042/0, day_count:30/360 981/0, day_count:30E/360 1020/0, day_count:actual/360 940/0, day_count:actual/365 1005/0, day_count:actual/actual 966/0
+```
+
+Tolerances: year fraction within 1e-12 relative; unrounded interest within 1e-6 absolute or 1e-12 relative. How we got here: during development, seeds 1 to 4 (21,000 direct comparisons, not through the server) found one rule-order difference in US 30/360 (a start on the last day of February and an end on the 31st); the rules now apply in YEARFRAC's order. Seed 31 was not used before this run.
+
+The protocol check now covers 9 tools: `tools listed: 9; input schemas that are valid JSON Schema: 9; good call correct: True; bad calls reported as tool errors: 9 of 9; unknown tool refused: True; ping answered`.
+
+Caveat: LibreOffice is the only oracle. Excel was not run; US 30/360 in particular has variants (YEARFRAC basis 0 versus `DAYS360`), and this tool follows YEARFRAC.
+

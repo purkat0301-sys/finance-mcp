@@ -4,3 +4,4 @@
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"vat","arguments":{"amount":"119.00","rate_pct":"19","mode":"gross"}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"loan_schedule","arguments":{"principal":"10000","annual_rate_pct":"6","periods":12,"max_rows":3}}}
 {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"pmt","arguments":{"principal":"abc","periods":12}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"accrued_interest","arguments":{"principal":"250000","annual_rate_pct":"4.2","start_date":"2026-03-03","end_date":"2026-08-17","convention":"actual/360"}}}

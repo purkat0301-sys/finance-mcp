@@ -3,6 +3,7 @@
   python eval/run_eval.py calc     --seed 1 --n 1500   every call goes through the server over stdio (MCP SDK client); PMT, FV, NPV, IRR and VAT vs LibreOffice formulas
   python eval/run_eval.py loans    --seed 1 --n 400    loan schedules vs a LibreOffice sheet that applies the same rounding recurrence
   python eval/run_eval.py allocate --seed 1 --n 3000   allocate vs exact fractions (sum, 1-cent bound, equal weights)
+  python eval/run_eval.py daycount --seed 1 --n 3000   day_count and accrued_interest vs LibreOffice YEARFRAC (all five bases)
   python eval/run_eval.py protocol                     the SDK client lists tools, validates each input schema, and makes good and bad calls
 
 Needs `mcp` (the official SDK) and `soffice` (LibreOffice) on this machine; neither is a dependency of finance-mcp.
@@ -259,6 +260,9 @@ async def run_allocate(seed: int, n: int) -> int:
     return 1 if bad_sum or bad_bound or bad_equal else 0
 
 
+N_BAD = 9
+
+
 async def run_protocol() -> int:
     import jsonschema
     from mcp.shared.exceptions import MCPError
@@ -273,7 +277,8 @@ async def run_protocol() -> int:
         good = (not r.is_error) and r.structured_content["payment"] == "860.66"
         for bad in [("pmt", {"principal": "abc", "periods": 12}), ("pmt", {"principal": "1", "periods": 0}), ("pmt", {"principal": "1", "periods": 12, "extra": 1}),
                     ("irr", {"cash_flows": [1, 2, 3]}), ("allocate", {"amount": 1, "weights": [0, 0]}), ("vat", {"amount": 1, "rate_pct": 20, "mode": "x"}),
-                    ("npv", {"rate_pct": -100, "cash_flows": [1]})]:
+                    ("npv", {"rate_pct": -100, "cash_flows": [1]}), ("day_count", {"start_date": "2026-02-30", "end_date": "2026-03-01"}),
+                    ("accrued_interest", {"principal": 1, "annual_rate_pct": 1, "start_date": "2026-02-01", "end_date": "2026-01-01"})]:
             res = await s.call_tool(*bad)
             errors_ok += bool(res.is_error)
         try:
@@ -285,13 +290,83 @@ async def run_protocol() -> int:
         return len(tools), valid, good, errors_ok, unknown
 
     n, valid, good, errors_ok, unknown = await with_session(go)
-    print(f"tools listed: {n}; input schemas that are valid JSON Schema: {valid}; good call correct: {good}; bad calls reported as tool errors: {errors_ok} of 7; unknown tool refused: {unknown}; ping answered")
-    return 0 if (valid == n and good and errors_ok == 7 and unknown) else 1
+    print(f"tools listed: {n}; input schemas that are valid JSON Schema: {valid}; good call correct: {good}; bad calls reported as tool errors: {errors_ok} of {N_BAD}; unknown tool refused: {unknown}; ping answered")
+    return 0 if (valid == n and good and errors_ok == N_BAD and unknown) else 1
 
+
+
+def rand_date(rnd: random.Random):
+    import calendar
+    import datetime as dt
+    y, m = rnd.randint(1990, 2060), rnd.randint(1, 12)
+    last = calendar.monthrange(y, m)[1]
+    return dt.date(y, m, min(rnd.choice([1, 15, 28, 29, 30, 31, last, last, rnd.randint(1, last)]), last))
+
+
+async def run_daycount(seed: int, n: int) -> int:
+    """Dates are biased to month ends, 28/29 February and the 30th/31st, where conventions differ."""
+    import datetime as dt
+    from collections import Counter
+
+    rnd = random.Random(seed)
+    basis = {"30/360": 0, "actual/actual": 1, "actual/360": 2, "actual/365": 3, "30E/360": 4}
+    cases = []
+    for _ in range(n):
+        a = rand_date(rnd)
+        b = rnd.choice([rand_date(rnd), a + dt.timedelta(days=rnd.randint(0, 400)), a + dt.timedelta(days=rnd.randint(0, 40)),
+                        dt.date(a.year + 1, a.month, min(a.day, 28))])
+        conv = rnd.choice(list(basis))
+        yf = f"YEARFRAC(DATE({a.year},{a.month},{a.day}),DATE({b.year},{b.month},{b.day}),{basis[conv]})"
+        if rnd.random() < 0.5:
+            cases.append(("day_count", {"start_date": a.isoformat(), "end_date": b.isoformat(), "convention": conv}, "=" + yf, conv))
+        else:
+            a, b = min(a, b), max(a, b)
+            yf = f"YEARFRAC(DATE({a.year},{a.month},{a.day}),DATE({b.year},{b.month},{b.day}),{basis[conv]})"
+            p, r = money(rnd), rate(rnd)
+            cases.append(("accrued_interest", {"principal": str(p), "annual_rate_pct": str(r), "start_date": a.isoformat(),
+                                               "end_date": b.isoformat(), "convention": conv}, f"={p}*{r}/100*{yf}", conv))
+
+    async def go(s):
+        out = []
+        for tool, args, _, _ in cases:
+            res = await s.call_tool(tool, args)
+            out.append((res.is_error, res.structured_content))
+        return out
+
+    got = await with_session(go)
+    work = Path(tempfile.mkdtemp(prefix="fmcp-"))
+    try:
+        lo = [row[0] for row in lo_csv([[c[2]] for c in cases], work)]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    tot, bad, cent = Counter(), Counter(), Counter()
+    shown = 0
+    for (tool, args, _, conv), (is_err, sc), l in zip(cases, got, lo):
+        key = f"{tool}:{conv}"
+        tot[key] += 1
+        lv = fl(l)
+        if is_err or sc is None or lv is None:
+            ok = False
+        elif tool == "day_count":
+            ok = close(float(sc["year_fraction"]), lv, 1e-12, 1e-12)
+        else:
+            ok = close(float(sc["unrounded_interest"]), lv, 1e-6, 1e-12)
+            if ok and Decimal(sc["interest"]) != Decimal(str(round(lv + (1e-9 if lv >= 0 else -1e-9), 2))):
+                cent[key] += 1  # differs only in the final half-cent rounding of a float
+        if not ok:
+            bad[key] += 1
+            if shown < 5:
+                shown += 1
+                print("  e.g.", tool, args, "LO:", l, "ours:", sc)
+    print(f"calls through the server: {len(cases)} (seed {seed})")
+    print("per tool:convention (calls / differences): " + ", ".join(f"{k} {tot[k]}/{bad[k]}" for k in sorted(tot)))
+    if cent:
+        print("rounded cent differs although the unrounded values agree: " + ", ".join(f"{k} {v}" for k, v in sorted(cent.items())))
+    return 1 if sum(bad.values()) else 0
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["calc", "loans", "allocate", "protocol"])
+    ap.add_argument("what", choices=["calc", "loans", "allocate", "daycount", "protocol"])
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--n", type=int, default=1000)
     a = ap.parse_args()
@@ -299,6 +374,8 @@ def main() -> int:
         return asyncio.run(run_calc(a.seed, a.n))
     if a.what == "loans":
         return asyncio.run(run_loans(a.seed, a.n))
+    if a.what == "daycount":
+        return asyncio.run(run_daycount(a.seed, a.n))
     if a.what == "allocate":
         return asyncio.run(run_allocate(a.seed, a.n))
     return asyncio.run(run_protocol())
