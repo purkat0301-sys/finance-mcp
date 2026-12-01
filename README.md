@@ -93,6 +93,12 @@ python -m pytest
 
 `eval/` needs the `mcp` SDK and LibreOffice and is not run in CI. Dependencies are pinned in `requirements-dev.txt`, and the workflow actions are pinned to commit SHAs. Plan: [ROADMAP.md](ROADMAP.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
+## Related spreadsheets
+
+Need a planning spreadsheet rather than an MCP server? Get the free spreadsheet: [Landed Cost Quick Check](https://purkat.gumroad.com/l/cbckzg) (10 SKUs; enter $0 at checkout). LibreOffice-tested; Excel/Google Sheets not yet verified.
+
+Paid planning sheets in the same store, for importers and shops (not a substitute for these tools): [Landed Cost & Profit Calculator for Importers](https://purkat.gumroad.com/l/hcboye) ($12.99) and the [set of 3](https://purkat.gumroad.com/l/klgdrt) ($18.99). This server is free and complete without them.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
